@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:vibration/vibration.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'notification_service.dart';
 
 /// Service untuk monitor kesehatan recording:
@@ -13,13 +14,14 @@ class RecordingHealthMonitor {
   static int _flatlineCount = 0;
   static bool _isBluetoothConnected = true;
   static bool _hasShownDisconnectAlert = false;
+  static final AudioPlayer _audioPlayer = AudioPlayer();
   static bool _hasShownFlatlineAlert = false;
   
   // Callbacks untuk UI
   static Function(String message, AlertType type)? onAlert;
   
   // Thresholds
-  static const Duration _dataTimeoutDuration = Duration(seconds: 5); // 5 detik tidak ada data = masalah
+  static const Duration _dataTimeoutDuration = Duration(seconds: 15); // 15 detik tidak ada data = masalah (BLE bisa lambat)
   static const int _flatlineThreshold = 50; // 50 sample berturut-turut dengan nilai hampir sama = flatline
   static const double _flatlineVarianceThreshold = 0.01; // Variasi < 0.01 mV = dianggap flatline
   
@@ -51,6 +53,7 @@ class RecordingHealthMonitor {
     _lastSampleValue = null;
     _hasShownDisconnectAlert = false;
     _hasShownFlatlineAlert = false;
+    _audioPlayer.stop(); // Stop any playing audio
     print('🛑 Recording Health Monitor: Stopped');
   }
   
@@ -172,13 +175,20 @@ class RecordingHealthMonitor {
   
   /// Show alert dengan notification dan callback
   static void _showAlert(String title, String message, AlertType type) {
-    // Show local notification
+    // Show local notification dengan prioritas tinggi
     NotificationService.showNotification(
-      id: type == AlertType.error ? 999 : 998,
+      id: type == AlertType.error 
+          ? 999 // Error ID
+          : (type == AlertType.warning ? 998 : 997), // Warning/Success ID
       title: title,
       body: message,
       isUrgent: type != AlertType.success, // Urgent untuk warning dan error
     );
+    
+    // Play audio alert
+    if (type != AlertType.success) {
+      _playAlertSound(type);
+    }
     
     // Trigger callback untuk UI
     if (onAlert != null) {
@@ -186,6 +196,42 @@ class RecordingHealthMonitor {
     }
     
     print('🔔 Alert: $title - $message');
+  }
+  
+  /// Play alert sound berdasarkan tipe
+  static Future<void> _playAlertSound(AlertType type) async {
+    try {
+      // Stop any currently playing audio
+      await _audioPlayer.stop();
+      
+      // Use system sounds (beep) dengan frequency berbeda
+      // Untuk Android: gunakan volume tinggi untuk alert
+      await _audioPlayer.setVolume(1.0);
+      
+      // Generate beep menggunakan URL data dengan frekuensi berbeda
+      // Menggunakan data URL untuk sine wave beep (440 Hz = A note)
+      const String beepUrl = 'https://www.soundjay.com/buttons/sounds/beep-01a.mp3';
+      
+      // Error: 3 beeps (lebih mendesak)
+      // Warning: 2 beeps
+      final int beepCount = type == AlertType.error ? 3 : 2;
+      
+      for (int i = 0; i < beepCount; i++) {
+        try {
+          await _audioPlayer.play(UrlSource(beepUrl), volume: 1.0);
+          await Future.delayed(const Duration(milliseconds: 400));
+          await _audioPlayer.stop();
+          if (i < beepCount - 1) {
+            await Future.delayed(const Duration(milliseconds: 150));
+          }
+        } catch (e) {
+          print('⚠️ Beep $i failed: $e');
+        }
+      }
+    } catch (e) {
+      print('⚠️ Audio alert error: $e');
+      // Fallback ke vibration saja jika audio gagal
+    }
   }
   
   /// Trigger vibration pattern

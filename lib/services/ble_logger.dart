@@ -40,7 +40,7 @@ class BleLogger {
     _connSub = _ble
         .connectToDevice(
           id: deviceId,
-          connectionTimeout: const Duration(seconds: 10),
+          connectionTimeout: const Duration(seconds: 30),
         )
         .listen(
           (update) {
@@ -192,6 +192,11 @@ class BleLogger {
 
     _notifySub = _ble.subscribeToCharacteristic(char).listen((data) {
       if (data.isEmpty) return;
+
+      // DEBUG: Log raw data yang diterima
+      print('📥 BLE RAW DATA: ${data.length} bytes');
+      print('   Hex: ${data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}');
+      print('   ASCII: ${String.fromCharCodes(data.where((b) => b >= 32 && b <= 126))}');
 
       // Simple auto-detect for ASCII numeric vs binary
       packetCount++;

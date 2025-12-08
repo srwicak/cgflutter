@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cardioguardian/services/recording_service.dart';
 import 'package:cardioguardian/services/ble_recording_service.dart';
+import 'package:cardioguardian/services/recording_health_monitor.dart';
 import 'package:cardioguardian/screens/recording_summary_screen.dart';
 
 class RecordingScreen extends StatefulWidget {
@@ -32,9 +33,12 @@ class _RecordingScreenState extends State<RecordingScreen> {
   int _dataPoints = 0;
   Timer? _dataTimer;
   Timer? _durationTimer;
+  Timer? _healthCheckTimer;
   int _elapsedSeconds = 0;
   int _totalSamples = 0; // Total samples dari BLE
   int? _maxDurationSeconds;
+  String? _healthWarning; // Warning message untuk ditampilkan
+  bool _isHealthy = true; // Status kesehatan recording
 
   @override
   void initState() {
@@ -47,13 +51,30 @@ class _RecordingScreenState extends State<RecordingScreen> {
         });
       }
     };
+    
+    // Setup callback untuk health monitoring alerts
+    RecordingHealthMonitor.onAlert = (message, type) {
+      if (mounted) {
+        setState(() {
+          if (type == AlertType.success) {
+            _healthWarning = null;
+            _isHealthy = true;
+          } else {
+            _healthWarning = message;
+            _isHealthy = type != AlertType.error;
+          }
+        });
+      }
+    };
   }
 
   @override
   void dispose() {
     _dataTimer?.cancel();
     _durationTimer?.cancel();
+    _healthCheckTimer?.cancel();
     BleRecordingService.onSampleCountUpdate = null;
+    RecordingHealthMonitor.onAlert = null;
     super.dispose();
   }
 
@@ -162,6 +183,21 @@ class _RecordingScreenState extends State<RecordingScreen> {
             }
           }
         });
+
+        // Timer untuk update health status UI setiap 2 detik
+        _healthCheckTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+          if (mounted && _isRecording) {
+            final status = RecordingHealthMonitor.getStatus();
+            setState(() {
+              _isHealthy = status.isHealthy;
+              if (!status.isHealthy) {
+                _healthWarning = status.getStatusMessage();
+              } else {
+                _healthWarning = null;
+              }
+            });
+          }
+        });
       } else {
         final errorMessage = result['message'] ?? 'Gagal memulai recording';
         setState(() {
@@ -201,6 +237,7 @@ class _RecordingScreenState extends State<RecordingScreen> {
     // Hentikan timer
     _dataTimer?.cancel();
     _durationTimer?.cancel();
+    _healthCheckTimer?.cancel();
 
     // Stop BLE recording service
     await BleRecordingService.stopBleRecording();
@@ -375,6 +412,55 @@ class _RecordingScreenState extends State<RecordingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // HEALTH WARNING BANNER - Tampil saat ada masalah
+              if (_isRecording && _healthWarning != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: _isHealthy ? Colors.orange[50] : Colors.red[50],
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _isHealthy ? Colors.orange[600]! : Colors.red[600]!,
+                      width: 2,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _isHealthy ? Icons.warning_amber : Icons.error_outline,
+                        color: _isHealthy ? Colors.orange[700] : Colors.red[700],
+                        size: 32,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isHealthy ? 'PERINGATAN' : 'KONEKSI TERPUTUS',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: _isHealthy ? Colors.orange[900] : Colors.red[900],
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _healthWarning!,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: _isHealthy ? Colors.orange[800] : Colors.red[800],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              
               // Info Card
               Card(
                 elevation: 4,
@@ -388,7 +474,9 @@ class _RecordingScreenState extends State<RecordingScreen> {
                     Icon(
                       _isRecording ? Icons.mic : Icons.mic_off,
                       size: 80,
-                      color: _isRecording ? Colors.red[800] : Colors.grey[600],
+                      color: _isRecording 
+                          ? (_isHealthy ? Colors.red[800] : Colors.orange[600])
+                          : Colors.grey[600],
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -397,10 +485,43 @@ class _RecordingScreenState extends State<RecordingScreen> {
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                         color: _isRecording
-                            ? Colors.red[800]
+                            ? (_isHealthy ? Colors.red[800] : Colors.orange[600])
                             : Colors.grey[600],
                       ),
                     ),
+                    // Status indicator untuk recording
+                    if (_isRecording) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _isHealthy ? Colors.green[100] : Colors.orange[100],
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: _isHealthy ? Colors.green[600]! : Colors.orange[600]!,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isHealthy ? Icons.check_circle : Icons.warning,
+                              size: 16,
+                              color: _isHealthy ? Colors.green[700] : Colors.orange[700],
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _isHealthy ? 'Koneksi Stabil' : 'Koneksi Bermasalah',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: _isHealthy ? Colors.green[900] : Colors.orange[900],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Text(
                       'Total Samples: ${_totalSamples.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')}',

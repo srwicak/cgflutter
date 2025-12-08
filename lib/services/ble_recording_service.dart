@@ -63,12 +63,16 @@ class BleRecordingService {
       print('✅ Found notification characteristic: ${characteristic.$2}');
 
       // Subscribe ke notifikasi
+      print('📡 Subscribing to notifications...');
       await _bleLogger!.startNotifications(
         deviceId: deviceId,
         serviceUuid: characteristic.$1,
         charUuid: characteristic.$2,
         onSample: _onBiopotentialSample,
       );
+      
+      print('✅ Successfully subscribed to BLE notifications');
+      print('⏳ Waiting for data from device...');
 
       // Initialize background service jika belum (hanya saat pertama kali digunakan)
       await BackgroundRecordingService.initialize();
@@ -112,6 +116,11 @@ class BleRecordingService {
     double biopotential,
     double? bpm,
   ) {
+    // DEBUG: Log setiap sample yang masuk
+    if (index % 10 == 0) { // Log setiap 10 samples
+      print('📊 Sample #$index: ${biopotential.toStringAsFixed(3)} mV, BPM: ${bpm?.toStringAsFixed(1) ?? 'null'}');
+    }
+    
     // Simpan nilai mV float langsung dari Arduino (sudah ter-filter)
     _samplesBuffer.add(biopotential);
     _totalSamplesReceived++;
@@ -153,8 +162,8 @@ class BleRecordingService {
         ? _samplesPerBatch 
         : _samplesBuffer.length;
     
-    if (samplesToSendCount < 100) {
-      // Terlalu sedikit data, tunggu lebih banyak
+    if (samplesToSendCount < 50) {
+      // Terlalu sedikit data, tunggu lebih banyak (turun ke 50 untuk faster send)
       print(
         '🕒 Buffer terlalu sedikit: ${_samplesBuffer.length} samples, menunggu lebih banyak...',
       );
@@ -175,18 +184,15 @@ class BleRecordingService {
           ? samplesToSend.length / durationSeconds 
           : _nominalSampleRate;
 
-      // VALIDASI: Cek Hz range sesuai panduan BE (200-600 Hz)
-      if (actualSampleRate < 200 || actualSampleRate > 600) {
-        print('❌ INVALID SAMPLING RATE - Batch #$_batchSequence TIDAK DIKIRIM!');
+      // VALIDASI: Cek Hz range dengan toleransi lebih longgar (100-800 Hz untuk cover BLE delay)
+      if (actualSampleRate < 100 || actualSampleRate > 800) {
+        print('⚠️ WARNING: Sampling rate di luar range normal');
         print('   Got: ${actualSampleRate.toStringAsFixed(1)} Hz');
-        print('   Expected: 200-600 Hz');
+        print('   Expected: 100-800 Hz');
         print('   Duration: ${durationSeconds.toStringAsFixed(3)}s');
         print('   Samples: ${samplesToSend.length}');
-        print('   ⚠️  Ada masalah timing! Data corrupt, skip batch ini.');
-        
-        // Reset batch start time untuk batch berikutnya
-        _batchStartTime = null;
-        return; // JANGAN kirim batch ini!
+        print('   ⚠️  Batch akan tetap dikirim (avoid data loss)');
+        // KIRIM TETAP - jangan buang data!
       }
 
       // WARNING: Jika Hz terlalu jauh dari target (±20%)

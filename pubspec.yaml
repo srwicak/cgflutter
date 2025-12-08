@@ -64,6 +64,9 @@ dependencies:
   # Vibration for feedback
   vibration: ^3.1.4
   
+  # Audio player for alert sounds
+  audioplayers: ^6.1.0
+  
   # Background Service for recording
   flutter_background_service: ^5.0.5
   
